@@ -1,14 +1,14 @@
 const diagrams = {
   'two-clocks': {
-    caption: 'A long prompt can interrupt a stream. Splitting prefill gives decode steps room to run.',
+    caption: 'Illustrative schedule. Smaller prefill chunks leave room for decode steps between them.',
     content: (
       <>
-        <text x="16" y="28">One long prefill</text>
+        <text x="16" y="28">Without chunks</text>
         <rect x="16" y="42" width="152" height="34" rx="3" className="diagram-accent" />
         <text x="92" y="64" textAnchor="middle">Read prompt</text>
         <rect x="172" y="42" width="332" height="34" rx="3" className="diagram-light" />
         <text x="338" y="64" textAnchor="middle">Answer waits</text>
-        <text x="16" y="108">Chunked prefill</text>
+        <text x="16" y="108">With chunks</text>
         {[
           ['Read', 'diagram-accent'],
           ['Write', 'diagram-light'],
@@ -46,26 +46,33 @@ const diagrams = {
     ),
   },
   vllm: {
-    caption: 'Requests join and leave between steps. Cache blocks return to a shared pool.',
+    caption: 'One request’s cache blocks stay in token order, even when the GPU stores them in separate slots.',
     content: (
       <>
-        <text x="16" y="28">Generation steps</text>
-        {['1', '2', '3', '4'].map((step, i) => <text key={step} x={151 + i * 85} y="28" textAnchor="middle">{step}</text>)}
-        {['A', 'B', 'C'].map((request, row) => (
-          <g key={request}>
-            <text x="16" y={59 + row * 34}>Request {request}</text>
-            {Array.from({ length: row === 0 ? 3 : row === 1 ? 3 : 1 }, (_, i) => (
-              <rect key={i} x={118 + (i + (row === 0 ? 0 : row === 1 ? 1 : 2)) * 85} y={42 + row * 34} width="64" height="24" rx="3" className={row === 2 ? 'diagram-accent' : 'diagram-light'} />
-            ))}
+        <text x="16" y="28">Request A, token order</text>
+        {['A1', 'A2', 'A3'].map((block, i) => (
+          <g key={block}>
+            <rect x={220 + i * 92} y="9" width="76" height="30" rx="3" className="diagram-accent" />
+            <text x={258 + i * 92} y="29" textAnchor="middle">{block}</text>
           </g>
         ))}
-        <text x="16" y="160" className="diagram-note">Free cache blocks</text>
-        {[0, 1, 2, 3, 4].map((i) => <rect key={i} x={152 + i * 53} y="143" width="40" height="20" rx="2" className="diagram-accent" />)}
+        <text x="16" y="82">Block table</text>
+        <text x="220" y="82">A1 → 4</text>
+        <text x="313" y="82">A2 → 1</text>
+        <text x="406" y="82">A3 → 5</text>
+        <text x="16" y="129">GPU slots</text>
+        {['A2', 'free', 'B1', 'A1', 'A3'].map((block, i) => (
+          <g key={i}>
+            <rect x={176 + i * 67} y="110" width="61" height="34" rx="3" className={block.startsWith('A') ? 'diagram-accent' : 'diagram-light'} />
+            <text x={206 + i * 67} y="132" textAnchor="middle">{block}</text>
+            <text x={206 + i * 67} y="163" textAnchor="middle" className="diagram-note">{i + 1}</text>
+          </g>
+        ))}
       </>
     ),
   },
   speculative: {
-    caption: 'The draft advances quickly. The target accepts a prefix and corrects the first rejection.',
+    caption: 'The target accepts the first two draft tokens, replaces the third, and discards the fourth.',
     content: (
       <>
         <text x="16" y="29">Small model drafts</text>
@@ -76,14 +83,13 @@ const diagrams = {
           </g>
         ))}
         <text x="16" y="88">Large model checks</text>
-        {['accept', 'accept', 'reject', 'correct'].map((label, i) => (
+        {['accept', 'accept', 'replace', 'discard'].map((label, i) => (
           <g key={i}>
             <rect x={156 + i * 86} y="69" width="75" height="32" rx="3" className={i < 2 ? 'diagram-accent' : 'diagram-light'} />
             <text x={193 + i * 86} y="90" textAnchor="middle">{label}</text>
           </g>
         ))}
-        <path d="M156 119H488" className="diagram-line" />
-        <text x="16" y="146" className="diagram-note">One target pass checks several positions.</text>
+        <text x="16" y="145" className="diagram-note">Correction is sampled at the first rejected position.</text>
       </>
     ),
   },

@@ -1,26 +1,40 @@
-Say your model fits on a GPU. Great. How many people can use it at once? The answer isn't just about the size of the model. Every prompt and every new token adds to a second pile of data that the GPU has to keep around. A few long conversations can fill the space you thought was free.
+A model fits on your GPU. Then a few people start long conversations, and suddenly there is no room for the next request. The weights have not changed size. So what filled the memory? The server is keeping a growing record of the tokens each conversation has already used.
 
-That pile is the KV cache. Understanding what it stores makes the memory limits of an inference server much easier to explain.
+That record is the KV cache. Its size helps explain why the same model can serve many short chats but struggle with a handful of long ones.
 
-## Why save anything?
+## The work the cache saves
 
-At an attention layer, a token produces a query, a key, and a value. The query for the current position is compared with keys from earlier positions. The resulting weights combine their values. Once an earlier token has produced its key and value, the model can save them for later steps. It does not have to run the entire earlier sequence through the model again every time it generates one more token.
+Say the model has read “The train arrived at” and is about to write the next token. Attention lets that new position look back at the earlier ones. In each attention layer, the earlier tokens have produced keys and values. The new position uses its query to compare against those keys, then combines the corresponding values. Saving the old keys and values means the model can use them again for the following token without recalculating the whole prefix.
 
-The trade is simple: spend memory now to avoid doing the same computation again. That matters when generating an answer. Every new token would otherwise force the model to redo work for the whole conversation up to that point.
+The cache uses memory to avoid repeated computation. Without it, generating each new token would require the model to recalculate information from the earlier conversation.
 
 The cache is not one object shared by everyone. Each active sequence has its own history, apart from cases where identical prefixes can be shared. A server handling many conversations has to keep many histories available. They differ in length, and their final lengths are unknown when they arrive.
 
-## How quickly does it grow?
+## The memory calculation
 
 A first estimate is straightforward. For each stored token, count the number of layers, the number of KV heads, the width of each head, and the bytes used for each stored number. Multiply by two because there are both keys and values. In compact form:
 
-    bytes per token = 2 × layers × KV heads × head width × bytes per number
+$$
+\text{bytes per token}
+= 2 \times L \times H_{\mathrm{KV}} \times d \times b
+$$
 
-Let's use a model with 32 layers, 8 KV heads, a head width of 128, and two bytes per number. One token takes 131,072 bytes, or 128 KiB. At 8,192 tokens, one conversation needs about 1 GiB. Sixteen conversations of that length need about 16 GiB for their caches alone. These are example dimensions, but the multiplication is the same for any model.
+Here, $L$ is the number of layers, $H_{\mathrm{KV}}$ is the number of KV heads, $d$ is the width of each head, and $b$ is the number of bytes per stored value. The factor of two counts keys and values.
+
+For example, take 32 layers, 8 KV heads, a head width of 128, and two bytes per number:
+
+$$
+\begin{aligned}
+2(32)(8)(128)(2) &= 131{,}072\ \text{bytes} \\
+&= 128\ \text{KiB per token}.
+\end{aligned}
+$$
+
+At 8,192 tokens, one conversation needs about 1 GiB. Sixteen conversations of that length need about 16 GiB for their caches alone. These are example dimensions, but the calculation is the same for any model.
 
 The estimate leaves out model weights, temporary work space, allocator overhead, and other buffers. It also assumes that every sequence is exactly the stated length. Real traffic is uneven. One user has a hundred token question. Another brings a long document. A third asks for a long answer whose final length cannot be known in advance.
 
-Now comes the awkward part. The server doesn't know how long each answer will be. Reserve room for the longest possible answer and most of it stays empty. Reserve too little, and an answer can run out of space halfway through. The cache needs to grow and shrink along with the conversation.
+The formula gives you the cost of a token, but it does not tell you how many tokens each person will generate. Reserve room for the longest possible answer and most of it stays empty. Reserve too little, and an answer can run out of space halfway through. The server has to manage caches that grow at different rates and disappear when their requests finish.
 
 ## Give each request only what it needs
 
@@ -30,17 +44,17 @@ Think of the blocks as pages in a book. The pages for one conversation don't hav
 
 Block allocation also makes sharing possible. If two requests begin with the same prompt prefix, their matching cache blocks can be reused instead of recomputed and stored twice. The prefix has to match at the token level and under the same model context. Two prompts that merely mean the same thing do not share cached attention state. Prefix reuse helps repeated system instructions or common document prefixes, but it does little for completely different prompts.
 
-There is an important distinction here. Paging helps the server use its cache space. It doesn't make each token's keys and values smaller. To do that, you have to change what the model stores.
+PagedAttention makes room easier to allocate. Each token still creates the same amount of data. Reducing that amount requires a change to the model's attention design.
 
-## Can the model store less?
+## Reducing the data per token
 
 The number of KV heads matters directly in the size formula. Multi head attention can give each query head its own key and value head. Grouped query attention lets several query heads share one KV head. Fewer KV heads mean less cache data per token. The model has to be built or adapted for that arrangement; a serving engine cannot simply discard heads from a model and expect the same behavior.
 
 DeepSeek V2 takes a different route with multi head latent attention. It projects the information needed to form keys and values into a smaller shared latent vector, then stores that vector for each token. It also stores a separate positional key. The projections that use the latent state are part of the model. This is a change to the attention architecture, not a memory allocator trick added after training.
 
-Why keep a positional piece outside the main latent? Rotary position information depends on token position. Folding that position dependent operation into the compressed path would obstruct the efficient form of the calculation. The [DeepSeek V2 paper](https://arxiv.org/abs/2405.04434) explains this separation and reports a large KV cache reduction against its DeepSeek 67B comparison. That reported percentage is specific to the models being compared. It should not be applied to an unrelated model without checking its dimensions.
+The separate positional key matters because rotary position information depends on token position. Folding that position dependent operation into the compressed path would obstruct the efficient form of the calculation. The [DeepSeek V2 paper](https://arxiv.org/abs/2405.04434) explains this separation and reports a large KV cache reduction against its DeepSeek 67B comparison. That reported percentage is specific to the models being compared. It should not be applied to an unrelated model without checking its dimensions.
 
-It's easy to lump all of these under “faster inference,” but they solve different problems. Grouped query attention and latent attention reduce the data each token creates. PagedAttention finds room for that data. Continuous batching decides when requests run. Saving memory doesn't automatically fix scheduling, and a good scheduler can't invent memory that isn't there.
+These techniques affect different parts of serving. Grouped query attention and latent attention reduce the data each token creates. PagedAttention places that data in memory. Continuous batching decides when requests run. A server can improve one of those areas and still be limited by another.
 
 ## Why this changes who gets served
 

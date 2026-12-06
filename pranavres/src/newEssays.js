@@ -5,22 +5,22 @@ import exactGuessing from './essays/exact-guessing.md?raw';
 const essays = [
   {
     slug: 'two-clocks-of-inference',
-    title: 'The two clocks of an LLM server',
-    summary: 'Why reading a prompt and writing an answer compete for GPU time.',
+    title: 'Why fast LLMs still make you wait',
+    summary: 'The wait before an answer and the pauses during it come from different work.',
     diagram: 'two-clocks',
     body: twoClocks,
   },
   {
     slug: 'kv-cache-serving',
-    title: 'The KV cache is a serving problem',
-    summary: 'A growing cache sets the limit on how many conversations a GPU can handle.',
+    title: 'Why long conversations fill a GPU',
+    summary: 'The model stays the same size. Its memory for each conversation does not.',
     diagram: 'vllm',
     body: cacheBudget,
   },
   {
     slug: 'speculative-decoding',
-    title: 'How a model can guess ahead without changing its answer',
-    summary: 'The acceptance rule that makes speculative decoding exact.',
+    title: 'How a small model can guess ahead for a large one',
+    summary: 'A correction rule keeps the large model’s output probabilities intact.',
     diagram: 'speculative',
     body: exactGuessing,
   },

@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkMath from 'remark-math';
+import rehypeKatex from 'rehype-katex';
+import 'katex/dist/katex.min.css';
 import { Link, useParams } from 'react-router-dom';
 import BackArrow from './BackArrow';
 import EssayDiagram from './EssayDiagram';
@@ -63,7 +66,7 @@ export function Article() {
       </header>
       {writing.diagram && <EssayDiagram type={writing.diagram} />}
       <div className="prose">
-        <ReactMarkdown>{writing.body}</ReactMarkdown>
+        <ReactMarkdown remarkPlugins={[remarkMath]} rehypePlugins={[rehypeKatex]}>{writing.body}</ReactMarkdown>
       </div>
     </article>
   );
