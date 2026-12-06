@@ -8,7 +8,7 @@ export default function Home() {
       <div className="intro">
         <p>Hi, I’m Pranav. I study computer science at the University of Toronto and currently work as a software engineering intern at NVIDIA.</p>
         <p>I post <a href="https://instagram.com/pranavpatnaik_">online</a> sometimes.</p>
-        <p>You can find my work on <a href="https://github.com/pranavpatnaik1">GitHub</a> or reach me on <a href="https://x.com/pranavpatnaik_">X</a>.</p>
+        <p> You can find my work on <a href="https://github.com/pranavpatnaik1">GitHub</a> or reach me on <a href="https://x.com/pranavpatnaik_">X</a>.</p>
       </div>
       <section className="home-writings" aria-labelledby="home-writings">
         <h2 id="home-writings"><Link className="section-link" to="/essays">Essays</Link></h2>
