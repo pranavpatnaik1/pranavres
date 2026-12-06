@@ -6,8 +6,8 @@ export default function Home() {
   return (
     <>
       <div className="intro">
-        <p>Hi, I’m Pranav. I study computer science at the University of Toronto and work as a software engineering intern at NVIDIA.</p>
-        <p>I post <a href="https://instagram.com/pranavpatnaik_">online</a> sometimes. I’m currently interested in how machine learning systems use memory and how GPUs spend their time. I plan on building a small inference engine to learn more about both.</p>
+        <p>Hi, I’m Pranav. I study computer science at the University of Toronto and currently work as a software engineering intern at NVIDIA.</p>
+        <p>I post <a href="https://instagram.com/pranavpatnaik_">online</a> sometimes.</p>
         <p>You can find my work on <a href="https://github.com/pranavpatnaik1">GitHub</a> or reach me on <a href="https://x.com/pranavpatnaik_">X</a>.</p>
       </div>
       <section className="home-writings" aria-labelledby="home-writings">
