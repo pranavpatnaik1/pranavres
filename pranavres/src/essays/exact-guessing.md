@@ -1,12 +1,12 @@
-The large model normally writes one token at a time. A smaller model can write several guesses ahead of it. That sounds useful until the smaller model guesses wrong. If those guesses affect the final answer, you have sped up a different model. Speculative decoding is interesting because it can use the guesses while preserving the large model's output probabilities.
+Suppose a small model drafts “The train left late.” A larger model accepts “The train” but rejects “left.” The final word in the draft is no longer useful, because it follows a word the larger model did not choose. Still, checking those guesses in one pass can be faster than asking the large model to produce every token in a separate pass.
 
-The difficult case is a rejected guess. Replacing it with a fresh sample from the large model would still change the probabilities. The correction has to account for the guesses that were already accepted.
+The difficult part is preserving the larger model's answer. Replacing a rejected guess with a fresh sample seems reasonable, but it changes the probabilities of what comes next. Speculative decoding needs a correction that accounts for the draft tokens already accepted.
 
 ## Let the small model go first
 
 Call the small model the draft and the large model the target. The draft proposes several tokens in sequence. The target reads those proposed tokens in one pass and gives probabilities for each position. It can check the positions together because the draft has already supplied the earlier tokens. That is where the time saving comes from.
 
-Suppose the draft proposes four tokens. If the first three pass the acceptance test and the fourth fails, the algorithm keeps the first three, samples a correction at position four, and throws away the rest of that draft. The next round starts from the corrected prefix. If all four pass, the target's pass also provides a distribution for one further token.
+In the example above, the target keeps the first two draft tokens, samples a correction at the third position, and discards the fourth. The next round starts from the corrected text. If every proposed token passes, the target's pass also provides a distribution for one further token.
 
 The draft adds work, but its steps are cheap. One pass through the large model checks several positions at once, saving time otherwise spent on separate large model passes. The total arithmetic does not necessarily fall. The [original speculative decoding paper](https://arxiv.org/abs/2211.17192) analyzes that difference.
 
@@ -57,4 +57,4 @@ The best number of proposed tokens is also workload dependent. Proposing too few
 
 A fair measurement keeps the target model, prompts, output settings, and hardware fixed. Compare time to first token, time per output token, total accepted tokens per target pass, and the cost of the draft. Test short and long outputs separately. Report the acceptance pattern, not just a headline speedup. The [speculative decoding paper](https://arxiv.org/abs/2211.17192) reports gains for its models and settings, while its analysis makes clear why draft cost and acceptance control those gains.
 
-After a rejection, the correction supplies exactly the probability that the accepted guesses did not. That is what lets the draft move generation forward without changing the target model's output distribution.
+After a rejection, the correction supplies the probability that the accepted guesses did not. The small model has helped the large one move through several tokens, but the large model still determines how likely each possible answer is.

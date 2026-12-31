@@ -32,7 +32,7 @@ $$
 
 At 8,192 tokens, one conversation needs about 1 GiB. Sixteen conversations of that length need about 16 GiB for their caches alone. These are example dimensions, but the calculation is the same for any model.
 
-The estimate leaves out model weights, temporary work space, allocator overhead, and other buffers. It also assumes that every sequence is exactly the stated length. Real traffic is uneven. One user has a hundred token question. Another brings a long document. A third asks for a long answer whose final length cannot be known in advance.
+Those numbers only count the cache. The weights, temporary buffers, and space left unused inside cache blocks still need room. They also assume sixteen conversations of exactly the same length, which is rarely what a server sees. A short question can arrive beside a long document, and neither tells you in advance how long its answer will be.
 
 The formula gives you the cost of a token, but it does not tell you how many tokens each person will generate. Reserve room for the longest possible answer and most of it stays empty. Reserve too little, and an answer can run out of space halfway through. The server has to manage caches that grow at different rates and disappear when their requests finish.
 
@@ -40,7 +40,7 @@ The formula gives you the cost of a token, but it does not tell you how many tok
 
 PagedAttention attacks the allocation problem. It divides a sequence's cache into blocks. The blocks for one request do not have to occupy one continuous region of GPU memory. A table maps the logical order of tokens to the physical blocks that hold their keys and values. When a sequence grows, the cache manager gives it another block. When it ends, its blocks return to the pool.
 
-Think of the blocks as pages in a book. The pages for one conversation don't have to sit together in GPU memory, because the table tells the attention code where to find them. A request can take another block when it needs one and give its blocks back when it finishes. There is still some unused room in the last block, and the table has a cost. But the server no longer has to reserve a huge continuous space for words that haven't been written. The [PagedAttention paper](https://arxiv.org/abs/2309.06180) explains how this changes serving throughput.
+The block table tells the attention code where each piece of a conversation lives. Those pieces can occupy separate parts of GPU memory. A request takes another block when it needs one and gives its blocks back when it finishes. The last block can have some empty space, and following the table has a cost. Still, the server no longer has to set aside one large region for an answer whose length it cannot know. The [PagedAttention paper](https://arxiv.org/abs/2309.06180) explains how this affects serving throughput.
 
 Block allocation also makes sharing possible. If two requests begin with the same prompt prefix, their matching cache blocks can be reused instead of recomputed and stored twice. The prefix has to match at the token level and under the same model context. Two prompts that merely mean the same thing do not share cached attention state. Prefix reuse helps repeated system instructions or common document prefixes, but it does little for completely different prompts.
 
@@ -62,6 +62,6 @@ Imagine a GPU with enough free cache space for eight long sequences at their cur
 
 The user notices this memory decision as time. If there is room for more active requests, the GPU can batch more work and the queue can move. If memory is stranded or exhausted, some requests wait even when the processor has capacity for more arithmetic. A faster attention kernel does not fix a queue blocked by cache space.
 
-To evaluate a serving change, measure more than peak GPU memory. Track active requests, cache utilization, the fraction of reserved cache that holds useful tokens, queue time, and output pace across short and long contexts. Run the same request trace before and after the change. A memory saving is valuable when it admits useful work without making the people already being served wait unacceptably long.
+Peak memory alone won't tell you whether a change helped. You also need to know how much of the reserved cache holds useful tokens, how long requests wait, and how steadily answers arrive. Run the same mix of short and long requests before and after a change. The useful result is a server that can admit more work while keeping those waits under control.
 
 The size formula is useful, but it only describes one token. On a real server, those tokens belong to conversations that arrive at different times and keep growing. How much the model stores, where the server puts it, and who gets to generate the next token all shape the experience of the person waiting for an answer.
