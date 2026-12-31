@@ -1,12 +1,12 @@
-A model fits on your GPU. Then a few people start long conversations, and suddenly there is no room for the next request. The weights have not changed size. So what filled the memory? The server is keeping a growing record of the tokens each conversation has already used.
+A model fits on a GPU, and the server begins taking requests. After several long conversations, a new request waits in line even though the model is still running. It is easy to assume the GPU has run out of compute. Often, it has run out of space to remember the conversations already in progress.
 
-That record is the KV cache. Its size helps explain why the same model can serve many short chats but struggle with a handful of long ones.
+That memory is the KV cache. It grows with every token in every active request. Its size explains why the number of users a GPU can serve depends on what they are doing, not just on whether the model's weights fit.
 
 ## The work the cache saves
 
 Say the model has read “The train arrived at” and is about to write the next token. Attention lets that new position look back at the earlier ones. In each attention layer, the earlier tokens have produced keys and values. The new position uses its query to compare against those keys, then combines the corresponding values. Saving the old keys and values means the model can use them again for the following token without recalculating the whole prefix.
 
-The cache uses memory to avoid repeated computation. Without it, generating each new token would require the model to recalculate information from the earlier conversation.
+For a long conversation, recomputing those earlier keys and values after every new token would be expensive. The cache buys faster generation by holding onto them.
 
 The cache is not one object shared by everyone. Each active sequence has its own history, apart from cases where identical prefixes can be shared. A server handling many conversations has to keep many histories available. They differ in length, and their final lengths are unknown when they arrive.
 
@@ -40,7 +40,7 @@ The formula gives you the cost of a token, but it does not tell you how many tok
 
 PagedAttention attacks the allocation problem. It divides a sequence's cache into blocks. The blocks for one request do not have to occupy one continuous region of GPU memory. A table maps the logical order of tokens to the physical blocks that hold their keys and values. When a sequence grows, the cache manager gives it another block. When it ends, its blocks return to the pool.
 
-The block table tells the attention code where each piece of a conversation lives. Those pieces can occupy separate parts of GPU memory. A request takes another block when it needs one and gives its blocks back when it finishes. The last block can have some empty space, and following the table has a cost. Still, the server no longer has to set aside one large region for an answer whose length it cannot know. The [PagedAttention paper](https://arxiv.org/abs/2309.06180) explains how this affects serving throughput.
+This is a different kind of saving from making the cache smaller. PagedAttention reduces memory wasted by reserving space a request never uses. The last block can still have some empty room, and following the table has a cost. But the server no longer has to guess the final length of an answer before it starts. The [PagedAttention paper](https://arxiv.org/abs/2309.06180) explains how this affects serving throughput.
 
 Block allocation also makes sharing possible. If two requests begin with the same prompt prefix, their matching cache blocks can be reused instead of recomputed and stored twice. The prefix has to match at the token level and under the same model context. Two prompts that merely mean the same thing do not share cached attention state. Prefix reuse helps repeated system instructions or common document prefixes, but it does little for completely different prompts.
 
@@ -54,7 +54,7 @@ DeepSeek V2 takes a different route with multi head latent attention. It project
 
 The separate positional key matters because rotary position information depends on token position. Folding that position dependent operation into the compressed path would obstruct the efficient form of the calculation. The [DeepSeek V2 paper](https://arxiv.org/abs/2405.04434) explains this separation and reports a large KV cache reduction against its DeepSeek 67B comparison. That reported percentage is specific to the models being compared. It should not be applied to an unrelated model without checking its dimensions.
 
-These techniques affect different parts of serving. Grouped query attention and latent attention reduce the data each token creates. PagedAttention places that data in memory. Continuous batching decides when requests run. A server can improve one of those areas and still be limited by another.
+These improvements are easy to confuse because they all let a server handle more work. Grouped query attention and latent attention change what the model stores per token. PagedAttention changes how the server allocates space for those tokens. If an allocation change recovers wasted blocks, it helps even though the size of one token's cache has not changed.
 
 ## Why this changes who gets served
 
@@ -62,6 +62,10 @@ Imagine a GPU with enough free cache space for eight long sequences at their cur
 
 The user notices this memory decision as time. If there is room for more active requests, the GPU can batch more work and the queue can move. If memory is stranded or exhausted, some requests wait even when the processor has capacity for more arithmetic. A faster attention kernel does not fix a queue blocked by cache space.
 
-Peak memory alone won't tell you whether a change helped. You also need to know how much of the reserved cache holds useful tokens, how long requests wait, and how steadily answers arrive. Run the same mix of short and long requests before and after a change. The useful result is a server that can admit more work while keeping those waits under control.
+Peak memory alone won't tell you whether a change helped. You also need to know how much of the reserved cache holds useful tokens, how long requests wait, and how steadily answers arrive. Run the same mix of short and long requests before and after a change. A configuration that admits more requests is useful only if they can continue generating at a reasonable pace.
 
-The size formula is useful, but it only describes one token. On a real server, those tokens belong to conversations that arrive at different times and keep growing. How much the model stores, where the server puts it, and who gets to generate the next token all shape the experience of the person waiting for an answer.
+## What fitting a model really means
+
+The weights fitting on a GPU tells us that the model can run there. It says little about how many conversations the GPU can keep alive. In the example above, sixteen 8,192 token conversations need about 16 GiB of KV cache before counting weights and working memory. A memory budget based only on model size misses a cost that grows as the service is used.
+
+That changes how to think about capacity. For a fixed model, the important questions are how much cache one token creates, how much allocated space is actually used, and how much room remains for active answers to grow. Better allocation can admit a request that would otherwise wait. A smaller cache per token can leave room for more requests or longer contexts. Neither turns memory into an unlimited resource. When conversations grow faster than the available cache, the server still has to make someone wait, even if the GPU has arithmetic capacity to spare.

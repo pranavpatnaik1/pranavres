@@ -1,6 +1,6 @@
-Suppose a small model drafts “The train left late.” A larger model accepts “The train” but rejects “left.” The final word in the draft is no longer useful, because it follows a word the larger model did not choose. Still, checking those guesses in one pass can be faster than asking the large model to produce every token in a separate pass.
+An LLM normally generates one token, reads that token, and then generates the next. Each step needs another pass through the model. If a smaller model can write a few plausible tokens first, the large model can examine several positions in one pass. It sounds like a straightforward way to save time until the two models disagree.
 
-The difficult part is preserving the larger model's answer. Replacing a rejected guess with a fresh sample seems reasonable, but it changes the probabilities of what comes next. Speculative decoding needs a correction that accounts for the draft tokens already accepted.
+Suppose the small model drafts “The train left late.” The large model accepts “The train” but rejects “left.” It must throw away “late,” too, because that word followed a token the large model did not accept. More subtly, the replacement for “left” cannot be a fresh sample from the large model. The accepted drafts have already used some of the probability assigned to possible next tokens. Sampling again without accounting for them would change the large model's output distribution.
 
 ## Let the small model go first
 
@@ -8,11 +8,11 @@ Call the small model the draft and the large model the target. The draft propose
 
 In the example above, the target keeps the first two draft tokens, samples a correction at the third position, and discards the fourth. The next round starts from the corrected text. If every proposed token passes, the target's pass also provides a distribution for one further token.
 
-The draft adds work, but its steps are cheap. One pass through the large model checks several positions at once, saving time otherwise spent on separate large model passes. The total arithmetic does not necessarily fall. The [original speculative decoding paper](https://arxiv.org/abs/2211.17192) analyzes that difference.
+The draft adds work, but its steps are cheap relative to the target. One pass through the large model checks several positions at once, avoiding separate large model passes for accepted tokens. The total arithmetic does not necessarily fall. The goal is to reduce elapsed time, and the [original speculative decoding paper](https://arxiv.org/abs/2211.17192) analyzes when that works.
 
 ## Why checking the words is not enough
 
-Imagine the next token can only be A or B. The target gives A a 70 percent chance and B a 30 percent chance. The draft gives A a 90 percent chance and B a 10 percent chance. Accept every draft token and A now appears 90 percent of the time. We have changed the model's answer. Checking whether the target also picks the same token does not generally fix the probabilities either.
+Imagine the next token can only be A or B. The target gives A a 70 percent chance and B a 30 percent chance. The draft gives A a 90 percent chance and B a 10 percent chance. If we accept every draft token, A appears 90 percent of the time. The output now follows the draft's preferences. Asking the target to make a separate pick and keeping a match does not generally restore its probabilities either.
 
 The acceptance rule uses both models' probabilities. Let $p(x)$ be the target's probability for token $x$, and $q(x)$ the draft's probability for the same token. Accept a proposed token with probability
 
@@ -45,7 +45,7 @@ The target probabilities used in the acceptance rule must be the probabilities o
 
 Greedy decoding is a different case. There the target always chooses its highest scoring token. A draft token is kept only while it matches the target's choice at each position. At the first mismatch, the target's token replaces it. The resulting deterministic output follows the target, subject to the usual numerical behavior of the implementation.
 
-Exactness also does not imply identical floating point execution. Kernels, batching, and hardware can introduce small numerical differences in model scores. The algorithm's mathematical guarantee assumes that the target probabilities used for checking are the probabilities of the target computation being preserved.
+This distinction matters when reporting results. An exact sampling algorithm preserves a distribution under its mathematical assumptions; it does not promise byte for byte identical runs. Different kernels, batching, and hardware can also introduce small numerical changes to scores. A speed comparison should state which target decoder was preserved and which implementation was measured.
 
 ## When the extra model pays off
 
@@ -55,6 +55,10 @@ The acceptance rate has a precise relationship to the two distributions. For one
 
 The best number of proposed tokens is also workload dependent. Proposing too few leaves potential parallel work unused. Proposing too many wastes draft steps after the likely first rejection. The target still has to score the draft, and the server has to maintain state for both models. At high batch sizes, the target GPU may already be well utilized, so the benefit seen for one request does not automatically translate into higher server throughput.
 
-A fair measurement keeps the target model, prompts, output settings, and hardware fixed. Compare time to first token, time per output token, total accepted tokens per target pass, and the cost of the draft. Test short and long outputs separately. Report the acceptance pattern, not just a headline speedup. The [speculative decoding paper](https://arxiv.org/abs/2211.17192) reports gains for its models and settings, while its analysis makes clear why draft cost and acceptance control those gains.
+A fair measurement keeps the target model, prompts, output settings, and hardware fixed. Compare time per output token, accepted tokens per target pass, and the time spent drafting and checking. Test short and long outputs separately. Report the acceptance pattern alongside the speedup. The [speculative decoding paper](https://arxiv.org/abs/2211.17192) reports gains for its models and settings; its analysis also shows why draft cost and acceptance determine those gains.
 
-After a rejection, the correction supplies the probability that the accepted guesses did not. The small model has helped the large one move through several tokens, but the large model still determines how likely each possible answer is.
+## The limit of the shortcut
+
+The draft can suggest tokens and save passes through the target. It cannot decide the final probabilities. In the A and B example, accepted drafts account for 70 percent A and 10 percent B. The correction sends the remaining 20 percent to B. After both routes are counted, the output follows the target's 70/30 split despite the draft's 90/10 preference. This is the part of speculative decoding that makes it more than a clever batching trick.
+
+The correctness proof tells us the shortcut is safe for the target distribution. It says nothing about whether it is fast on a particular server. If drafts are rejected early, the large model advances only a token or two per check and the draft's work becomes overhead. If several tokens survive each check, the server avoids enough large model passes to make the extra work worthwhile. Both results can be true with the same algorithm. The useful speedup has to be measured for the models, prompts, and load the server actually handles.
